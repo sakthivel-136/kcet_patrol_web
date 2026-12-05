@@ -117,6 +117,7 @@ export default function ReportDownloadPage() {
   };
 
   const [report, setReport] = useState<PatrolReportItem[]>([]);
+  const [shiftPerformerReport, setShiftPerformerReport] = useState<PatrolReportItem[]>([]);
   const [shifts, setShifts] = useState<any[]>([]);
   const [roundsList, setRoundsList] = useState<PatrolRound[]>([]);
   const [secUsers, setSecUsers] = useState<any[]>([]);
@@ -190,20 +191,30 @@ export default function ReportDownloadPage() {
       end = `${year}-${pad(month)}-${pad(lastDay.getDate())}`;
     }
 
+    // Compute end + 1 day so we capture the overnight night shift's morning rounds
+    const endDtObj = new Date(`${end}T00:00:00`);
+    endDtObj.setDate(endDtObj.getDate() + 1);
+    const pad2 = (n: number) => String(n).padStart(2, "0");
+    const nextDayStr = `${endDtObj.getFullYear()}-${pad2(endDtObj.getMonth() + 1)}-${pad2(endDtObj.getDate())}`;
+
     try {
-      const [data, shiftsData, usersData, allocsData, roundsData] = await Promise.all([
-        getPatrolReport(FIXED_CAMPUS, start, end),
+      const [allData, shiftsData, usersData, allocsData, roundsData] = await Promise.all([
+        getPatrolReport(FIXED_CAMPUS, start, nextDayStr),
         getShifts(),
         getSecurityUsers(),
         getAllocations(),
         getRounds()
       ]);
-      setReport(data || []);
+      const tableData = (allData || []).filter(
+        (item: PatrolReportItem) => !item.date || (item.date >= start && item.date <= end)
+      );
+      setReport(tableData);
+      setShiftPerformerReport(allData || []);
       setShifts(shiftsData || []);
       setSecUsers(usersData || []);
       setAllocations(allocsData || []);
       setRoundsList(roundsData || []);
-      if (!data || data.length === 0) setError("No patrol records found for this timeframe.");
+      if (!tableData || tableData.length === 0) setError("No patrol records found for this timeframe.");
     } catch (err) {
       setError("Failed to fetch report data. Please try again.");
       console.error(err);
@@ -380,9 +391,55 @@ export default function ReportDownloadPage() {
   // ================= TOP PERFORMERS & NEEDS IMPROVEMENT (SHIFT-BASED & < 8 SCANS) =================
   const { topPerformers, needsImprovement } = useMemo(() => {
     const counts: Record<string, number> = {};
-    
-    // Look at report items that match the selected shift (or all shifts)
-    report.forEach((item) => {
+
+    // Determine effective start and end dates for shift-based segregation
+    let effStart = reportDate;
+    let effEnd = reportDate;
+    if (reportType === "range" || reportType === "weekly") {
+      effStart = reportDate;
+      effEnd = endDate;
+    } else if (reportType === "month") {
+      const [year, month] = selectedMonth.split("-").map(Number);
+      const lastDay = new Date(year, month, 0);
+      const pad2 = (n: number) => String(n).padStart(2, "0");
+      effStart = `${year}-${pad2(month)}-01`;
+      effEnd = `${year}-${pad2(month)}-${pad2(lastDay.getDate())}`;
+    }
+
+    // Find overnight shift(s) (end_time <= start_time, e.g. Night Shift 22:00 -> 06:00)
+    const overnightShifts = shifts.filter((s) => {
+      if (!s.start_time || !s.end_time) return false;
+      const [sH, sM] = s.start_time.split(":").map(Number);
+      const [eH, eM] = s.end_time.split(":").map(Number);
+      return eH * 60 + eM <= sH * 60 + sM;
+    });
+
+    const isEarlyMorningNightTail = (roundNo: number): boolean => {
+      if (roundNo < 1 || roundNo > ROUND_TIMES_LIST.length) return false;
+      const roundTimeStr = ROUND_TIMES_LIST[roundNo - 1];
+      const [rH, rM] = roundTimeStr.split(":").map(Number);
+      const roundMins = rH * 60 + rM;
+      return overnightShifts.some((s) => {
+        const [eH, eM] = s.end_time.split(":").map(Number);
+        return roundMins < eH * 60 + eM;
+      });
+    };
+
+    const sourceData = shiftPerformerReport.length > 0 ? shiftPerformerReport : report;
+
+    sourceData.forEach((item) => {
+      const itemDate = item.date || (item.scan_time ? item.scan_time.slice(0, 10) : effStart);
+
+      // Shift-based date boundary:
+      // - On effStart: exclude early morning tail (belongs to yesterday's night shift)
+      // - After effEnd (i.e. effEnd + 1): ONLY include early morning tail (belongs to effEnd's night shift)
+      if (itemDate === effStart && isEarlyMorningNightTail(item.round)) {
+        return;
+      }
+      if (itemDate > effEnd && !isEarlyMorningNightTail(item.round)) {
+        return;
+      }
+
       if (selectedShift !== "ALL" && !isRoundInShift(item.round, selectedShift)) {
         return;
       }
@@ -902,6 +959,10 @@ export default function ReportDownloadPage() {
               logs={cleanLogs}
               rawReport={report}
               shifts={shifts}
+              allocations={allocations}
+              secUsers={secUsers}
+              topPerformers={topPerformers}
+              needsImprovement={needsImprovement}
               campusCode={FIXED_CAMPUS}
               campusName="KCET Main Campus"
               campusAddress="Kamaraj College of Engineering and Technology"

@@ -10,6 +10,10 @@ interface PatrolReportPDFProps {
   logs: ScanLog[];
   rawReport?: any[];
   shifts: any[];
+  allocations?: any[];
+  secUsers?: any[];
+  topPerformers?: { rank: string; name: string; count: number }[];
+  needsImprovement?: { name: string; count: number }[];
   campusCode: string;
   campusName: string;
   campusAddress: string;
@@ -23,6 +27,10 @@ const PatrolReportPDF: React.FC<PatrolReportPDFProps> = ({
   logs,
   rawReport,
   shifts,
+  allocations = [],
+  secUsers = [],
+  topPerformers: propTopPerformers,
+  needsImprovement: propNeedsImprovement,
   campusCode,
   campusName,
   campusAddress,
@@ -243,11 +251,17 @@ const PatrolReportPDF: React.FC<PatrolReportPDFProps> = ({
       const guardCounts = computeGuardScanCounts(dayAllLogs);
       const sortedGuards = Object.entries(guardCounts).sort((a, b) => b[1] - a[1]);
 
-      const topPerformers = sortedGuards.slice(0, 3).map(([name, scanCount], idx) => ({
-        rank: `${idx + 1}${idx === 0 ? "st" : idx === 1 ? "nd" : "rd"}`,
-        name,
-        scans: scanCount,
-      }));
+      const topPerformers = (propTopPerformers && propTopPerformers.length > 0)
+        ? propTopPerformers.slice(0, 3).map((p) => ({
+            rank: p.rank,
+            name: p.name,
+            scans: p.count,
+          }))
+        : sortedGuards.slice(0, 3).map(([name, scanCount], idx) => ({
+            rank: `${idx + 1}${idx === 0 ? "st" : idx === 1 ? "nd" : "rd"}`,
+            name,
+            scans: scanCount,
+          }));
 
       const topBoxY = summaryY + 30;
       const topBoxHeight = 34;
@@ -298,9 +312,11 @@ const PatrolReportPDF: React.FC<PatrolReportPDFProps> = ({
       let currentEndY = topBoxY + topBoxHeight + 8;
 
       // ── NEEDS IMPROVEMENT SECTION (< 8 SCANS) ──
-      const needsImprovementList = sortedGuards
-        .filter(([_, count]) => count < 8)
-        .map(([name, count]) => ({ name, count }));
+      const needsImprovementList = propNeedsImprovement
+        ? propNeedsImprovement
+        : sortedGuards
+            .filter(([_, count]) => count < 8)
+            .map(([name, count]) => ({ name, count }));
 
       if (needsImprovementList.length > 0) {
         const alertY = currentEndY;
@@ -532,6 +548,94 @@ const PatrolReportPDF: React.FC<PatrolReportPDFProps> = ({
         currentY = ((doc as any).lastAutoTable?.finalY ?? currentY) + 12;
       });
     });
+
+    // ── 2.5. END OF PDF: 3-SHIFT SECURITY ALLOCATION SUMMARY ──
+    if (shifts && shifts.length > 0) {
+      const lastDateKey = sortedDates[sortedDates.length - 1] || reportDate;
+      const estimatedShiftSectionHeight = 30 + shifts.length * 22;
+      if (currentY + estimatedShiftSectionHeight > BOTTOM_MARGIN_LIMIT) {
+        doc.addPage();
+        pageCountRef.current++;
+        decoratePage(pageCountRef.current, lastDateKey);
+        currentY = 28;
+      }
+
+      doc.setFillColor("#EEF2FF");
+      doc.setDrawColor("#C7D2FE");
+      doc.setLineWidth(0.8);
+      doc.roundedRect(margin, currentY, availableWidth, 18, 2.5, 2.5, "FD");
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor("#3730A3");
+      doc.text("SHIFT-WISE SECURITY ALLOCATION SUMMARY", margin + 8, currentY + 12);
+      currentY += 22;
+
+      const shiftRows = shifts.map((s) => {
+        const shiftAllocs = (allocations || []).filter(
+          (a) => a.shift_id === s.shift_id && a.guard_id !== "CLEAR"
+        );
+        const guardNames: string[] = [];
+        shiftAllocs.forEach((a) => {
+          const user = (secUsers || []).find(
+            (u) =>
+              u.security_id === a.guard_id ||
+              (u.security_name && u.security_name.trim() === String(a.guard_id).trim())
+          );
+          if (user && user.security_name && user.security_name.toUpperCase() !== "SYSTEM_MISSED") {
+            guardNames.push(user.security_name.trim());
+          } else if (a.guard_id && String(a.guard_id).toUpperCase() !== "SYSTEM_MISSED") {
+            guardNames.push(String(a.guard_id).trim());
+          }
+        });
+        const uniqueGuards = Array.from(new Set(guardNames));
+        const timing =
+          s.start_time && s.end_time
+            ? `${String(s.start_time).slice(0, 5)} - ${String(s.end_time).slice(0, 5)}`
+            : "-";
+        return [
+          s.shift_name || s.shift_id || "-",
+          timing,
+          uniqueGuards.length > 0 ? uniqueGuards.join(", ") : "No Guards Assigned",
+        ];
+      });
+
+      autoTable(doc, {
+        startY: currentY,
+        margin: { right: margin, left: margin, bottom: 36 },
+        head: [["Shift", "Timing", "Assigned Security Guards / Officers"]],
+        body: shiftRows,
+        theme: "grid",
+        headStyles: {
+          fillColor: "#4F46E5",
+          textColor: "#FFFFFF",
+          fontStyle: "bold",
+          halign: "left",
+          valign: "middle",
+          fontSize: 8,
+          cellPadding: 4,
+        },
+        styles: {
+          font: "helvetica",
+          fontSize: 8,
+          valign: "middle",
+          cellPadding: 4,
+          lineColor: [226, 232, 240],
+          lineWidth: 0.5,
+        },
+        columnStyles: {
+          0: { cellWidth: 120, fontStyle: "bold", halign: "left" },
+          1: { cellWidth: 90, halign: "center" },
+          2: { cellWidth: availableWidth - 210, halign: "left" },
+        },
+        didDrawPage: (data) => {
+          if (data.pageNumber > pageCountRef.current) {
+            pageCountRef.current = data.pageNumber;
+            decoratePage(pageCountRef.current, lastDateKey);
+          }
+        },
+      });
+    }
 
     // ── 3. FINAL PASS: DYNAMIC PAGE NUMBERING ──
     const totalPages = pageCountRef.current;
