@@ -478,7 +478,7 @@ export default function ReportDownloadPage() {
       }));
 
     return { topPerformers: top, needsImprovement: needs };
-  }, [report, selectedShift, shifts, ROUND_TIMES_LIST]);
+  }, [report, shiftPerformerReport, selectedShift, shifts, ROUND_TIMES_LIST, reportDate, endDate, reportType, selectedMonth]);
 
   if (!authorized) {
     return <div className="p-6 text-slate-500 min-h-screen flex items-center justify-center">Checking access...</div>;
