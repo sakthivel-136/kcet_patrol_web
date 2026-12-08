@@ -361,6 +361,70 @@ const PatrolReportPDF: React.FC<PatrolReportPDFProps> = ({
         currentEndY = alertY + alertHeight + 8;
       }
 
+      // ── SHIFT-WISE SECURITY ALLOCATION SUMMARY (FIRST PAGE) ──
+      if (shifts && shifts.length > 0) {
+        const shiftRows = shifts.map((s) => {
+          const shiftAllocs = (allocations || []).filter(
+            (a) => a.shift_id === s.shift_id && a.guard_id !== "CLEAR"
+          );
+          const guardNames: string[] = [];
+          shiftAllocs.forEach((a) => {
+            const user = (secUsers || []).find(
+              (u) =>
+                u.security_id === a.guard_id ||
+                (u.security_name && u.security_name.trim() === String(a.guard_id).trim())
+            );
+            if (user && user.security_name && user.security_name.toUpperCase() !== "SYSTEM_MISSED") {
+              guardNames.push(user.security_name.trim());
+            } else if (a.guard_id && String(a.guard_id).toUpperCase() !== "SYSTEM_MISSED") {
+              guardNames.push(String(a.guard_id).trim());
+            }
+          });
+          const uniqueGuards = Array.from(new Set(guardNames));
+          const timing =
+            s.start_time && s.end_time
+              ? `${String(s.start_time).slice(0, 5)} - ${String(s.end_time).slice(0, 5)}`
+              : "-";
+          return [
+            s.shift_name || s.shift_id || "-",
+            timing,
+            uniqueGuards.length > 0 ? uniqueGuards.join(", ") : "No Guards Assigned",
+          ];
+        });
+
+        autoTable(doc, {
+          startY: currentEndY,
+          margin: { right: margin, left: margin },
+          head: [["Shift", "Timing", "Assigned Security Guards / Officers"]],
+          body: shiftRows,
+          theme: "grid",
+          headStyles: {
+            fillColor: "#4F46E5",
+            textColor: "#FFFFFF",
+            fontStyle: "bold",
+            halign: "left",
+            valign: "middle",
+            fontSize: 7,
+            cellPadding: 2.5,
+          },
+          styles: {
+            font: "helvetica",
+            fontSize: 7,
+            valign: "middle",
+            cellPadding: 2.5,
+            lineColor: [226, 232, 240],
+            lineWidth: 0.5,
+          },
+          columnStyles: {
+            0: { cellWidth: 110, fontStyle: "bold", halign: "left" },
+            1: { cellWidth: 80, halign: "center" },
+            2: { cellWidth: availableWidth - 190, halign: "left" },
+          },
+        });
+
+        currentEndY = ((doc as any).lastAutoTable?.finalY ?? currentEndY) + 8;
+      }
+
       return currentEndY;
     };
 
