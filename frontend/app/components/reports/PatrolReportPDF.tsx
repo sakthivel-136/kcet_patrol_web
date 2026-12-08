@@ -552,24 +552,26 @@ const PatrolReportPDF: React.FC<PatrolReportPDFProps> = ({
     // ── 2.5. END OF PDF: 3-SHIFT SECURITY ALLOCATION SUMMARY ──
     if (shifts && shifts.length > 0) {
       const lastDateKey = sortedDates[sortedDates.length - 1] || reportDate;
+      const bottomLimit = pageHeight - 36;
+      let shiftStartY = ((doc as any).lastAutoTable?.finalY ?? 40) + 14;
       const estimatedShiftSectionHeight = 30 + shifts.length * 22;
-      if (currentY + estimatedShiftSectionHeight > BOTTOM_MARGIN_LIMIT) {
+      if (shiftStartY + estimatedShiftSectionHeight > bottomLimit) {
         doc.addPage();
         pageCountRef.current++;
         decoratePage(pageCountRef.current, lastDateKey);
-        currentY = 28;
+        shiftStartY = 28;
       }
 
       doc.setFillColor("#EEF2FF");
       doc.setDrawColor("#C7D2FE");
       doc.setLineWidth(0.8);
-      doc.roundedRect(margin, currentY, availableWidth, 18, 2.5, 2.5, "FD");
+      doc.roundedRect(margin, shiftStartY, availableWidth, 18, 2.5, 2.5, "FD");
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.setTextColor("#3730A3");
-      doc.text("SHIFT-WISE SECURITY ALLOCATION SUMMARY", margin + 8, currentY + 12);
-      currentY += 22;
+      doc.text("SHIFT-WISE SECURITY ALLOCATION SUMMARY", margin + 8, shiftStartY + 12);
+      shiftStartY += 22;
 
       const shiftRows = shifts.map((s) => {
         const shiftAllocs = (allocations || []).filter(
@@ -601,7 +603,7 @@ const PatrolReportPDF: React.FC<PatrolReportPDFProps> = ({
       });
 
       autoTable(doc, {
-        startY: currentY,
+        startY: shiftStartY,
         margin: { right: margin, left: margin, bottom: 36 },
         head: [["Shift", "Timing", "Assigned Security Guards / Officers"]],
         body: shiftRows,
